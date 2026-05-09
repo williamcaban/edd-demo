@@ -1,0 +1,116 @@
+# EvalHub Demo — Pod Definition
+# ================================
+# Single-command setup (both syntaxes work depending on podman version):
+#   podman play kube pod.yaml        # podman < 4.x
+#   podman kube play pod.yaml        # podman >= 4.x
+#
+# Tear down:
+#   podman play kube --down pod.yaml
+#   podman kube down pod.yaml        # podman >= 4.x
+#
+# The same YAML structure runs on OpenShift:
+#   oc apply -f pod.yaml
+#   (swap hostPort for a Route/Service and ConfigMap for the config)
+#
+# Architecture inside the pod:
+#   ┌──────────────────── evalhub-demo pod ───────────────────────┐
+#   │                                                              │
+#   │  evalhub container          hr-rag-adapter container        │
+#   │  :8080 (EvalHub server)     (watcher — no exposed port)     │
+#   │                                                              │
+#   │  LocalRuntime command:      adapter_watcher.py:             │
+#   │  cp $SPEC /shared/jobs/ ──► polls /shared/jobs/*.json       │
+#   │                             processes each spec             │
+#   │  ◄──────────────────────── POST localhost:8080/callbacks    │
+#   │         (shared pod localhost — no extra networking needed)  │
+#   │                                                              │
+#   │  emptyDir /shared/jobs  (shared between both containers)    │
+#   └──────────────────────────────────────────────────────────────┘
+
+---
+# EvalHub server configuration — embedded as a ConfigMap so no hostPath is needed
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: evalhub-config
+  labels:
+    app: evalhub-demo
+data:
+  config.yaml: |
+    service:
+      port: 8080
+      host: "0.0.0.0"
+      ready_file: "/tmp/evalhub-ready"
+      termination_file: "/tmp/evalhub-termination"
+      disable_auth: true
+
+    database:
+      driver: sqlite
+      url: "file::eval_hub:?mode=memory&cache=shared"
+
+    mlflow:
+      tracking_uri: ""
+
+    prometheus:
+      enabled: false
+
+    otel:
+      enabled: false
+
+    sidecar:
+      # localhost works because both containers share the pod's network namespace
+      base_url: "http://localhost:8080"
+      port: 8080
+      eval_hub:
+        insecure_skip_verify: true
+        ca_cert_path: ""
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: evalhub-demo
+  labels:
+    app: evalhub-demo
+spec:
+  containers:
+
+  # ── EvalHub server ──────────────────────────────────────────────────────────
+  - name: evalhub
+    image: quay.io/evalhub/evalhub:latest
+    command: ["/app/eval-hub", "-local", "-configdir", "/config"]
+    ports:
+    - containerPort: 8080
+      hostPort: 8080
+      protocol: TCP
+    volumeMounts:
+    - name: evalhub-config
+      mountPath: /config
+      readOnly: true
+    - name: shared-jobs
+      mountPath: /shared/jobs
+
+  # ── HR RAG Adapter sidecar ──────────────────────────────────────────────────
+  # Pre-built by presenter: podman pull quay.io/wcabanba/hr-rag-adapter:latest
+  # Source: Containerfile.adapter in this repo
+  - name: hr-rag-adapter
+    image: quay.io/wcabanba/hr-rag-adapter:latest
+    volumeMounts:
+    - name: shared-jobs
+      mountPath: /shared/jobs
+    env:
+    - name: ADAPTER_WATCH_DIR
+      value: /shared/jobs
+    - name: ADAPTER_POLL_INTERVAL
+      value: "0.5"
+    - name: DEMO_MOCK
+      value: "true"
+
+  volumes:
+  # Shared job-spec drop zone between evalhub and hr-rag-adapter
+  - name: shared-jobs
+    emptyDir: {}
+  # EvalHub server config from the ConfigMap above
+  - name: evalhub-config
+    configMap:
+      name: evalhub-config

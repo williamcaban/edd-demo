@@ -1,0 +1,43 @@
+# HR RAG Adapter — Bring Your Own Provider image
+# Base: Red Hat UBI9 Python 3.12 minimal (production-grade, OpenShift-compatible)
+#
+# NOTE: Building this image requires authentication to registry.redhat.io:
+#   podman login registry.redhat.io
+#
+# Running the pre-built image from quay.io requires NO authentication:
+#   podman pull quay.io/wcabanba/hr-rag-adapter:latest
+#
+# Build: see scripts/build-push-adapter.sh
+# Run:   via pod.yaml (podman play kube pod.yaml)
+
+FROM registry.redhat.io/ubi9/python-312-minimal
+
+# UBI9 default: WORKDIR=/opt/app-root/src, user=1001, venv=/opt/app-root
+WORKDIR /opt/app-root/src
+
+# Install uv into the existing /opt/app-root virtualenv
+RUN pip install --no-cache-dir uv
+
+# Copy dependency files first (layer cache)
+COPY pyproject.toml uv.lock ./
+
+# Install Python dependencies into the UBI9 venv (not a new .venv)
+ENV UV_PROJECT_ENVIRONMENT=/opt/app-root
+RUN uv sync --frozen --no-dev
+
+# Copy application files
+COPY rag_app/    rag_app/
+COPY providers/  providers/
+COPY data/       data/
+
+# Create the shared job-spec drop directory as root, then restore non-root user
+USER root
+RUN mkdir -p /shared/jobs && chown -R 1001:0 /shared && chmod -R g=u /shared
+USER 1001
+
+ENV ADAPTER_WATCH_DIR=/shared/jobs \
+    DEMO_MOCK=true \
+    PYTHONUNBUFFERED=1
+
+# Run as non-root user 1001 (inherited from UBI9 — OpenShift-compatible)
+CMD ["python3", "providers/adapter_watcher.py"]

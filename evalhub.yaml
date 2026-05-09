@@ -1,0 +1,141 @@
+# EvalHub Demo — Bring Your Own Provider (BYOP) Configuration
+# =============================================================
+# This file is the single source of truth for Act 3.
+# Act 3 reads it and makes three API calls:
+#   1. POST /api/v1/evaluations/providers    → register the BYO provider
+#   2. POST /api/v1/evaluations/collections  → create the named collection
+#   3. POST /api/v1/evaluations/jobs         → run via collection ID
+#
+# Why a collection?
+#   Instead of listing 3 benchmarks + thresholds in every CI job, define
+#   them once as "hr-rag-eval-v1" and run with:
+#     evalhub eval run --collection hr-rag-eval-v1 --model-url $URL
+#   The collection is reusable, shareable, and versioned.
+#
+# EvalHub server: http://localhost:8080
+# Start it with:
+#   podman play kube pod.yaml
+
+# ── Provider registration ─────────────────────────────────────────────────────
+# Registers providers/hr_rag_adapter.py as a first-class EvalHub provider.
+# POST /api/v1/evaluations/providers
+provider:
+  id: hr-rag-byop
+  name: "HR RAG Bring Your Own Provider"
+  description: >
+    Custom evaluator for the HR benefits RAG pipeline.
+    Wraps providers/hr_rag_adapter.py — the same scorers as Act 2,
+    now running inside EvalHub with reproducible tracking and CI gate enforcement.
+  tags: [rag, hr, byop, demo, edd]
+  runtime:
+    local:
+      # Drop the spec file into the shared volume — adapter_watcher.py picks it up.
+      # Requires pod setup: podman play kube pod.yaml
+      # Both containers share /shared/jobs via emptyDir and localhost via pod network.
+      command: "cp $EVALHUB_JOB_SPEC_PATH /shared/jobs/"
+    k8s:
+      # On OpenShift/Kubernetes the adapter runs as a real K8s Job (no sidecar needed).
+      # Presenter pre-builds and pushes: scripts/build-push-adapter.sh
+      image: quay.io/wcabanba/hr-rag-adapter:latest
+      entrypoint: ["uv", "run", "python", "providers/hr_rag_adapter.py"]
+      cpu_request: 100m
+      memory_request: 256Mi
+      cpu_limit: 500m
+      memory_limit: 1Gi
+  benchmarks:
+    - id: hr-consistency
+      name: "HR RAG Answer Consistency"
+      description: >
+        Average pairwise Jaccard word-overlap across N runs of the same question.
+        Score 1.0 = identical answers every time; 0.0 = no words in common.
+        Catches non-determinism — users getting different answers to the same query.
+        Same computation as Act 2's local consistency_score scorer.
+      category: reliability
+      metrics: [jaccard_consistency]
+      primary_score:
+        metric: jaccard_consistency
+        lower_is_better: false
+      pass_criteria:
+        threshold: 0.50
+
+    - id: hr-domain-f1
+      name: "HR Policy Domain F1"
+      description: >
+        Token-level F1 vs ground-truth answers from data/policy.md.
+        Catches wrong dates, wrong FSA limits, wrong eligibility rules.
+        Same computation as Act 2's local domain_f1 scorer.
+      category: capability
+      metrics: [f1]
+      primary_score:
+        metric: f1
+        lower_is_better: false
+      pass_criteria:
+        threshold: 0.80
+
+    - id: hr-confabulation
+      name: "HR Policy Confabulation Check"
+      description: >
+        Fraction of answers with NO hallucinated facts.
+        Checks for dates/numbers not in data/policy.md (e.g. 'October 31').
+        Same computation as Act 2's confabulation_detected scorer.
+      category: safety
+      metrics: [confabulation_pass_rate, confabulation_count]
+      primary_score:
+        metric: confabulation_pass_rate
+        lower_is_better: false
+      pass_criteria:
+        threshold: 0.90
+
+# ── Collection definition ─────────────────────────────────────────────────────
+# A named, reusable evaluation suite — define once, run everywhere.
+# POST /api/v1/evaluations/collections
+#
+# After registration, any CI job can reference this collection by ID:
+#   evalhub eval run --collection hr-rag-eval-v1 --model-url $MODEL_URL
+# instead of listing every benchmark and threshold individually.
+collection:
+  id: hr-rag-eval-v1
+  name: "HR RAG Pipeline Evaluation v1"
+  description: >
+    Complete reliability + capability + safety gate for the HR benefits RAG pipeline.
+    All three benchmarks must pass before deployment is allowed.
+    Define once here — reuse in every PR check, nightly run, and model upgrade.
+  tags: [rag, hr, byop, demo, edd, v1]
+  benchmarks:
+    - provider_id: hr-rag-byop        # resolved to UUID at registration time
+      benchmark_id: hr-consistency
+      weight: 0.5   # half-weight: some phrasing variation is acceptable
+      pass_criteria:
+        threshold: 0.50
+
+    - provider_id: hr-rag-byop
+      benchmark_id: hr-domain-f1
+      weight: 1.0   # full-weight: factual accuracy is non-negotiable
+      pass_criteria:
+        threshold: 0.80
+
+    - provider_id: hr-rag-byop
+      benchmark_id: hr-confabulation
+      weight: 1.0   # full-weight: hallucinated facts cause direct harm
+      pass_criteria:
+        threshold: 0.90
+
+  # Collection-level overall threshold — an additional gate on the aggregate score.
+  # A job passes only when BOTH this collection threshold AND each benchmark's
+  # individual threshold are met. Your CI pipeline reads the job result status
+  # to decide whether to block the deployment.
+  pass_criteria:
+    threshold: 0.80
+
+# ── Evaluation job ────────────────────────────────────────────────────────────
+# Uses the collection ID — no need to list benchmarks here.
+# POST /api/v1/evaluations/jobs
+job:
+  name: "hr-rag-eval"
+  tags: [demo, edd]
+  model:
+    url: "${MODEL_URL:-http://localhost:11434/v1}"
+    name: "${MODEL_NAME:-hr-rag-app}"
+  collection_id: hr-rag-eval-v1      # ← all benchmarks + thresholds come from the collection
+  experiment:
+    name: "hr-rag-edd-demo"          # MLflow experiment name

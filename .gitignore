@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Virtual environment (uv creates .venv)
+.venv/
+
+# Environment — keep .env.example, never commit .env
+.env
+
+# asciinema recordings — can be large; generate locally with scripts/run-demo.sh --auto
+*.cast
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Extracted EvalHub server binary (extracted from container — not needed in repo)
+eval-hub-server-bin
+eval-hub-binary
+
+# Temporary files from scripts
+/tmp/
+
+# Editor / IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# pyright / language server state
+.pyright/
+
+# Internal presentation working documents (not part of demo)
+SLIDE_IMPROVEMENTS.md

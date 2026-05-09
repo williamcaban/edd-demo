@@ -1,0 +1,40 @@
+# EvalHub Server — Local Demo Configuration
+# Mount this file into the container at /config/config.yaml
+#
+# Start the server:
+#   podman run -d --name evalhub \
+#     -p 8080:8080 \
+#     -v $(pwd)/config:/config:Z \
+#     quay.io/evalhub/evalhub:latest \
+#     /app/eval-hub -local -configdir /config
+#
+# Verify it is running:
+#   curl http://localhost:8080/api/v1/health
+
+service:
+  port: 8080
+  host: "0.0.0.0"
+  ready_file: "/tmp/evalhub-ready"
+  termination_file: "/tmp/evalhub-termination"
+  disable_auth: true          # no auth for local demo
+
+database:
+  driver: sqlite
+  url: "file::eval_hub:?mode=memory&cache=shared"   # in-memory, resets on container restart
+
+mlflow:
+  tracking_uri: ""            # empty = no MLflow tracking in local mode
+                              # set to http://localhost:5000 if running MLflow locally
+
+prometheus:
+  enabled: false
+
+otel:
+  enabled: false
+
+sidecar:
+  base_url: "http://localhost:8080"
+  port: 8080
+  eval_hub:
+    insecure_skip_verify: true
+    ca_cert_path: ""

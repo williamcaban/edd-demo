@@ -1,0 +1,26 @@
+[project]
+name = "edd-demo"
+version = "0.1.0"
+description = "Evaluation-Driven Development demo — EDD in Action with EvalHub"
+requires-python = ">=3.11"
+dependencies = [
+    "openai>=1.0.0",
+    "pytest>=8.0.0",
+    "rich>=13.7.0",
+    "python-dotenv>=1.0.0",
+    "httpx>=0.27.0",
+    "pyyaml>=6.0.3",
+    "eval-hub-sdk[adapter,cli,client]>=0.1.7",
+]
+
+# eval-hub-sdk extras:
+#   [adapter] — FrameworkAdapter base class for providers/hr_rag_adapter.py
+#   [cli]     — evalhub CLI (evalhub eval run, evalhub health, evalhub providers list …)
+#   [client]  — HTTP client helpers for talking to the EvalHub REST API
+
+[tool.uv.workspace]
+# Intentionally empty — keeps uv from searching for workspace members
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v"
